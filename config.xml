@@ -2,7 +2,7 @@
 <module>
     <name>miestadisticaszapatos</name>
     <displayName><![CDATA[Mi Estadísticas Zapatos]]></displayName>
-    <version><![CDATA[1.2.0]]></version>
+    <version><![CDATA[1.3.0]]></version>
     <description><![CDATA[Qué tallas se venden, cuáles sobran y qué hay que pedir al proveedor.]]></description>
     <author><![CDATA[josra]]></author>
     <tab><![CDATA[analytics_stats]]></tab>
