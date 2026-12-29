@@ -23,6 +23,7 @@
 - Curva de tallas, curvas rotas, pedido a proveedor y devoluciones por talla.
 - Antigüedad del stock, cierre de temporada, margen, comparación con el año anterior y ventas perdidas.
 - Ficha de cada producto con sus ventas por talla y por mes.
+- Actualizaciones desde el propio módulo.
 
 ## 1.0.0 — 2025-08-15
 

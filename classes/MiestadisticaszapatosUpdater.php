@@ -45,7 +45,7 @@ class MiestadisticaszapatosUpdater
     const SERVER_URL = 'https://actualizaciones.donxarope.com/';
 
     /** Clave de este módulo en el servidor de actualizaciones: solo vale para él (ficha del módulo en el panel) */
-    const API_KEY = '';
+    const API_KEY = '0eaf120f5619d113ab9f3f7d62eaad0f6e76155d';
 
     /** Segundos entre avisos automáticos (6 horas) */
     const CHECK_EVERY = 21600;
