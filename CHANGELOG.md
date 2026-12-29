@@ -1,5 +1,11 @@
 # Cambios
 
+## 1.3.0 — 2026-12-29
+
+- Informe nuevo «Ventas por talla»: cuánto se vende de cada talla, sin mirar modelo ni color.
+- «Combinaciones más vendidas» se puede ver por talla y color, solo por talla o solo por color.
+- Si en Ajustes el color está en «Ninguno», ese informe sale solo por talla.
+
 ## 1.2.0 — 2026-12-29
 
 - Los informes de stock ya no cuentan los productos desactivados, que muchas veces conservan stock por error.

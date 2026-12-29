@@ -43,6 +43,7 @@ class MiestadisticaszapatosReports
         return array(
             'resumen' => array('title' => 'Resumen', 'group' => 'Ventas'),
             'productos' => array('title' => 'Productos más vendidos', 'group' => 'Ventas'),
+            'tallas' => array('title' => 'Ventas por talla', 'group' => 'Ventas'),
             'combinaciones' => array('title' => 'Combinaciones más vendidas', 'group' => 'Ventas'),
             'anterior' => array('title' => 'Comparar con el año anterior', 'group' => 'Ventas'),
             'margen' => array('title' => 'Margen', 'group' => 'Ventas'),
@@ -69,7 +70,9 @@ class MiestadisticaszapatosReports
         $map = array(
             'resumen' => $range + array('iva' => 1),
             'productos' => $range + array('iva' => 1),
-            'combinaciones' => $range + array('iva' => 1),
+            'tallas' => $range + array('iva' => 1),
+            // Sin atributo de color en Ajustes, se empieza viendo solo la talla
+            'combinaciones' => $range + array('iva' => 1, 'ver' => (int) Configuration::getGlobalValue('MIESTADISTICASZAPATOS_COLOR') ? 'todo' : 'talla'),
             'anterior' => $year + array('iva' => 1),
             'margen' => $range + array('agrupar' => 'producto'),
             'devoluciones' => $long + array('min' => 2),
@@ -119,6 +122,10 @@ class MiestadisticaszapatosReports
         }
         if (isset($f['agrupar'])) {
             $f['agrupar'] = Tools::getValue('mez_agrupar') === 'marca' ? 'marca' : 'producto';
+        }
+        if (isset($f['ver'])) {
+            $view = (string) Tools::getValue('mez_ver');
+            $f['ver'] = in_array($view, array('todo', 'talla', 'color'), true) ? $view : $f['ver'];
         }
         if (isset($f['atributo'])) {
             $f['atributo'] = Tools::getValue('mez_atributo') === 'color' ? 'color' : 'talla';
@@ -213,6 +220,9 @@ class MiestadisticaszapatosReports
         }
         if (isset($f['agrupar'])) {
             $fields[] = $this->select('mez_agrupar', 'Agrupar por', $f['agrupar'], array('producto' => 'Modelo', 'marca' => 'Marca'));
+        }
+        if (isset($f['ver'])) {
+            $fields[] = $this->select('mez_ver', 'Ver por', $f['ver'], array('todo' => 'Talla y color', 'talla' => 'Solo talla', 'color' => 'Solo color'));
         }
         if (isset($f['atributo'])) {
             $fields[] = $this->select('mez_atributo', 'Ver por', $f['atributo'], array('talla' => 'Talla', 'color' => 'Color'));
@@ -791,19 +801,53 @@ class MiestadisticaszapatosReports
         ));
     }
 
-    protected function reportCombinaciones()
+    /** Ventas de toda la tienda (o de lo filtrado) sumadas por talla, sin mirar modelo ni color */
+    protected function reportTallas()
     {
+        $sizes = $this->attributes('talla');
         $rows = array();
-        $stock = $this->stock();
-        foreach ($this->sales($this->f['desde'], $this->f['hasta']) as $key => $row) {
-            if ($row['ipa'] && $row['uds'] > 0) {
-                $row['stock'] = isset($stock[$key]) ? $stock[$key]['stock'] : null;
-                $rows[] = $row;
+        $models = array();
+        $units = 0;
+        $amount = 0;
+        foreach ($this->sales($this->f['desde'], $this->f['hasta']) as $row) {
+            if ($row['uds'] <= 0) {
+                continue;
             }
+            $name = isset($sizes[$row['ipa']]) ? $sizes[$row['ipa']][1] : 'Sin talla';
+            if (!isset($rows[$name])) {
+                $rows[$name] = array('talla' => $name, 'uds' => 0, 'importe' => 0);
+            }
+            $rows[$name]['uds'] += (int) $row['uds'];
+            $rows[$name]['importe'] += (float) $row['importe'];
+            $models[$name][$row['idp']] = true;
+            $units += (int) $row['uds'];
+            $amount += (float) $row['importe'];
         }
+        foreach ($rows as $name => &$row) {
+            $row['pct'] = $this->percent($row['uds'], $units);
+            $row['modelos'] = count($models[$name]);
+        }
+        unset($row);
         $this->sortBy($rows, 'uds', 'importe');
 
-        return $this->result('Lo mismo por talla y color, con el stock que queda hoy.', array($this->table('', array(
+        return $this->result(
+            'Cuánto se vende de cada talla, sumando todos los modelos y colores. Filtra por categoría o marca para ver solo una parte.',
+            array($this->table('', array(
+                'talla' => array('Talla', 'text'),
+                'uds' => array('Unidades', 'int'),
+                'pct' => array('% de las unidades', 'pct'),
+                'importe' => array('Importe', 'money'),
+                'modelos' => array('Modelos distintos', 'int'),
+            ), $rows)),
+            array(array('Unidades', $units, 'int'), array('Importe', $amount, 'money'))
+        );
+    }
+
+    protected function reportCombinaciones()
+    {
+        $view = $this->f['ver'];
+        $stock = $this->allStock();
+        $columns = array(
             'producto' => array('Producto', 'text'),
             'combinacion' => array('Combinación', 'text'),
             'referencia' => array('Referencia', 'text'),
@@ -811,7 +855,51 @@ class MiestadisticaszapatosReports
             'pedidos' => array('Pedidos', 'int'),
             'importe' => array('Importe', 'money'),
             'stock' => array('Stock', 'int'),
-        ), $rows)));
+        );
+        $rows = array();
+        if ($view === 'todo') {
+            foreach ($this->sales($this->f['desde'], $this->f['hasta']) as $key => $row) {
+                if ($row['ipa'] && $row['uds'] > 0) {
+                    $row['stock'] = isset($stock[$key]) ? $stock[$key]['stock'] : null;
+                    $rows[] = $row;
+                }
+            }
+            $this->sortBy($rows, 'uds', 'importe');
+
+            return $this->result('Cada modelo por talla y color, con el stock que queda hoy.', array($this->table('', $columns, $rows)));
+        }
+
+        // Una fila por modelo y talla (o modelo y color), con lo demás sumado
+        $map = $this->attributes($view);
+        $title = $view === 'talla' ? 'Talla' : 'Color';
+        foreach ($this->sales($this->f['desde'], $this->f['hasta']) as $row) {
+            if (!$row['ipa'] || $row['uds'] <= 0) {
+                continue;
+            }
+            $name = isset($map[$row['ipa']]) ? $map[$row['ipa']][1] : 'Sin ' . Tools::strtolower($title);
+            $id = $row['idp'] . '|' . $name;
+            if (!isset($rows[$id])) {
+                $rows[$id] = array('idp' => $row['idp'], 'nombre' => $row['nombre'], 'valoratributo' => $name, 'uds' => 0, 'importe' => 0, 'stock' => null);
+            }
+            $rows[$id]['uds'] += (int) $row['uds'];
+            $rows[$id]['importe'] += (float) $row['importe'];
+        }
+        foreach ($stock as $row) {
+            $name = isset($map[$row['ipa']]) ? $map[$row['ipa']][1] : 'Sin ' . Tools::strtolower($title);
+            $id = $row['idp'] . '|' . $name;
+            if ($row['ipa'] && isset($rows[$id])) {
+                $rows[$id]['stock'] += $row['stock'];
+            }
+        }
+        $this->sortBy($rows, 'uds', 'importe');
+        // Los pedidos no se pueden sumar: uno con dos colores contaría dos veces
+        unset($columns['pedidos'], $columns['combinacion']);
+        $columns = array('producto' => $columns['producto'], 'valoratributo' => array($title, 'text')) + $columns;
+
+        return $this->result(
+            $view === 'talla' ? 'Cada modelo por talla, con todos sus colores sumados.' : 'Cada modelo por color, con todas sus tallas sumadas.',
+            array($this->table('', $columns, $rows))
+        );
     }
 
     protected function reportAnterior()

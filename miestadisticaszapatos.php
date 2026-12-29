@@ -23,7 +23,7 @@ class Miestadisticaszapatos extends Module
     {
         $this->name = 'miestadisticaszapatos';
         $this->tab = 'analytics_stats';
-        $this->version = '1.2.0';
+        $this->version = '1.3.0';
         $this->author = 'josra';
         $this->need_instance = 0;
         $this->ps_versions_compliancy = array('min' => '1.7.0.0', 'max' => _PS_VERSION_);
