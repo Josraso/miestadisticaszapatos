@@ -23,7 +23,7 @@ class Miestadisticaszapatos extends Module
     {
         $this->name = 'miestadisticaszapatos';
         $this->tab = 'analytics_stats';
-        $this->version = '1.1.0';
+        $this->version = '1.2.0';
         $this->author = 'josra';
         $this->need_instance = 0;
         $this->ps_versions_compliancy = array('min' => '1.7.0.0', 'max' => _PS_VERSION_);
@@ -51,7 +51,7 @@ class Miestadisticaszapatos extends Module
     {
         $this->getUpdater()->notifyUninstall();
 
-        foreach (array('_UPD_TS', '_UPD_INFO', '_UPD_SU', '_UPD_LT', '_TALLA', '_COLOR', '_ROTURA_DESDE', '_ROTURA_DIA') as $key) {
+        foreach (array('_UPD_TS', '_UPD_INFO', '_UPD_SU', '_UPD_LT', '_TALLA', '_COLOR', '_ESTADO', '_ROTURA_DESDE', '_ROTURA_DIA') as $key) {
             Configuration::deleteByName('MIESTADISTICASZAPATOS' . $key);
         }
         Db::getInstance()->execute('DROP TABLE IF EXISTS `' . _DB_PREFIX_ . 'miestadisticaszapatos_rotura`');
@@ -157,8 +157,9 @@ class Miestadisticaszapatos extends Module
 
             $db->execute('UPDATE ' . $table . ' r
                 LEFT JOIN `' . _DB_PREFIX_ . 'stock_available` sa ON ' . $same . '
+                LEFT JOIN `' . _DB_PREFIX_ . 'product` p ON p.`id_product` = r.`id_product`
                 SET r.`date_to` = \'' . pSQL($today) . '\'
-                WHERE r.`date_to` IS NULL AND (sa.`id_stock_available` IS NULL OR sa.`quantity` > 0)');
+                WHERE r.`date_to` IS NULL AND (sa.`id_stock_available` IS NULL OR sa.`quantity` > 0 OR p.`id_product` IS NULL OR p.`active` = 0)');
 
             $db->execute('INSERT INTO ' . $table . ' (`id_product`, `id_product_attribute`, `id_shop`, `id_shop_group`, `date_from`)
                 SELECT sa.`id_product`, sa.`id_product_attribute`, sa.`id_shop`, sa.`id_shop_group`, \'' . pSQL($today) . '\'
@@ -212,6 +213,8 @@ class Miestadisticaszapatos extends Module
         if (Tools::isSubmit('submitMezAjustes')) {
             Configuration::updateGlobalValue('MIESTADISTICASZAPATOS_TALLA', (int) Tools::getValue('MIESTADISTICASZAPATOS_TALLA'));
             Configuration::updateGlobalValue('MIESTADISTICASZAPATOS_COLOR', (int) Tools::getValue('MIESTADISTICASZAPATOS_COLOR'));
+            $state = (string) Tools::getValue('MIESTADISTICASZAPATOS_ESTADO');
+            Configuration::updateGlobalValue('MIESTADISTICASZAPATOS_ESTADO', in_array($state, MiestadisticaszapatosReports::$states, true) ? $state : 'activos');
             $output .= $this->displayConfirmation('Ajustes guardados.');
         }
 
@@ -473,6 +476,10 @@ class Miestadisticaszapatos extends Module
             $options[] = array('id' => (int) $group['id_attribute_group'], 'name' => $group['name']);
         }
         $query = array('query' => $options, 'id' => 'id', 'name' => 'name');
+        $states = array();
+        foreach (MiestadisticaszapatosReports::stateNames() as $id => $name) {
+            $states[] = array('id' => $id, 'name' => $name);
+        }
 
         $helper = new HelperForm();
         $helper->module = $this;
@@ -484,6 +491,7 @@ class Miestadisticaszapatos extends Module
         $helper->fields_value = array(
             'MIESTADISTICASZAPATOS_TALLA' => (int) Configuration::getGlobalValue('MIESTADISTICASZAPATOS_TALLA'),
             'MIESTADISTICASZAPATOS_COLOR' => (int) Configuration::getGlobalValue('MIESTADISTICASZAPATOS_COLOR'),
+            'MIESTADISTICASZAPATOS_ESTADO' => (string) Configuration::getGlobalValue('MIESTADISTICASZAPATOS_ESTADO') ?: 'activos',
         );
 
         return $helper->generateForm(array(array('form' => array(
@@ -502,6 +510,13 @@ class Miestadisticaszapatos extends Module
                     'name' => 'MIESTADISTICASZAPATOS_COLOR',
                     'desc' => 'Si cada color es un producto distinto, déjalo en Ninguno.',
                     'options' => $query,
+                ),
+                array(
+                    'type' => 'select',
+                    'label' => 'Stock de productos',
+                    'name' => 'MIESTADISTICASZAPATOS_ESTADO',
+                    'desc' => 'Qué productos cuentan en los informes de stock. En cada informe se puede cambiar sobre la marcha.',
+                    'options' => array('query' => $states, 'id' => 'id', 'name' => 'name'),
                 ),
             ),
             'submit' => array('title' => 'Guardar'),

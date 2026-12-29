@@ -1,5 +1,12 @@
 # Cambios
 
+## 1.2.0 — 2026-12-29
+
+- Los informes de stock ya no cuentan los productos desactivados, que muchas veces conservan stock por error.
+- Filtro nuevo para ver solo los activados, solo los desactivados o todos. En Ajustes se elige cuál sale por defecto.
+- Si hay stock en productos desactivados, el informe avisa de cuántas unidades son.
+- Las ventas perdidas no cuentan los días en que un producto está desactivado.
+
 ## 1.1.0 — 2026-12-29
 
 **Se arregla**

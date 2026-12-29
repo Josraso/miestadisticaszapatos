@@ -20,6 +20,9 @@ class MiestadisticaszapatosReports
     /** Días sobre los que se calcula el ritmo de venta en las ventas perdidas */
     const RATE_DAYS = 180;
 
+    /** Qué productos cuentan en los informes de stock */
+    public static $states = array('activos', 'desactivados', 'todos');
+
     protected $context;
     protected $idLang;
     protected $f = array();
@@ -83,7 +86,13 @@ class MiestadisticaszapatosReports
             'ficha' => $long + array('iva' => 1),
         );
 
-        return isset($map[$key]) ? $map[$key] : array();
+        $filters = isset($map[$key]) ? $map[$key] : array();
+        if (in_array($key, array('resumen', 'curva', 'sinventas', 'rotacion', 'antiguedad', 'temporada'), true)) {
+            $default = (string) Configuration::getGlobalValue('MIESTADISTICASZAPATOS_ESTADO');
+            $filters['estado'] = in_array($default, self::$states, true) ? $default : 'activos';
+        }
+
+        return $filters;
     }
 
     protected function readFilters($key)
@@ -114,6 +123,10 @@ class MiestadisticaszapatosReports
         if (isset($f['atributo'])) {
             $f['atributo'] = Tools::getValue('mez_atributo') === 'color' ? 'color' : 'talla';
         }
+        if (isset($f['estado'])) {
+            $state = (string) Tools::getValue('mez_estado');
+            $f['estado'] = in_array($state, self::$states, true) ? $state : $f['estado'];
+        }
         foreach (array('cat', 'marca', 'prov') as $name) {
             $f[$name] = $key === 'ficha' ? 0 : max(0, (int) Tools::getValue('mez_' . $name));
         }
@@ -143,6 +156,9 @@ class MiestadisticaszapatosReports
             if ($value) {
                 $params['mez_' . $name] = $value;
             }
+        }
+        if (in_array((string) Tools::getValue('mez_estado'), self::$states, true)) {
+            $params['mez_estado'] = (string) Tools::getValue('mez_estado');
         }
 
         return $params;
@@ -201,6 +217,9 @@ class MiestadisticaszapatosReports
         if (isset($f['atributo'])) {
             $fields[] = $this->select('mez_atributo', 'Ver por', $f['atributo'], array('talla' => 'Talla', 'color' => 'Color'));
         }
+        if (isset($f['estado'])) {
+            $fields[] = $this->select('mez_estado', 'Stock de productos', $f['estado'], self::stateNames());
+        }
         if ($key !== 'ficha') {
             $fields[] = $this->select('mez_cat', 'Categoría', $f['cat'], array(0 => 'Todas') + $this->categories());
             $fields[] = $this->select('mez_marca', 'Marca', $f['marca'], array(0 => 'Todas') + $this->names('manufacturer'));
@@ -208,6 +227,11 @@ class MiestadisticaszapatosReports
         }
 
         return $fields;
+    }
+
+    public static function stateNames()
+    {
+        return array('activos' => 'Solo activados', 'desactivados' => 'Solo desactivados', 'todos' => 'Todos');
     }
 
     protected function select($name, $label, $value, array $options)
@@ -410,8 +434,9 @@ class MiestadisticaszapatosReports
     /**
      * Stock y coste de cada combinación del catálogo (o del producto, si no tiene combinaciones).
      * El coste es el de la combinación y, si está a cero, el del producto.
+     * Lleva todos los productos, activados o no.
      */
-    protected function stock()
+    protected function allStock()
     {
         if (!isset($this->memo['stock'])) {
             $out = array();
@@ -437,12 +462,45 @@ class MiestadisticaszapatosReports
                 WHERE p.`is_virtual` = 0 AND p.`cache_is_pack` = 0' . $this->productWhere()) as $row) {
                 $row['stock'] = (int) $row['stock'];
                 $row['valor'] = max(0, $row['stock']) * (float) $row['coste'];
+                $row['estadotexto'] = $row['activo'] ? array('Activado', 'success') : array('Desactivado', 'default');
                 $out[$row['idp'] . '-' . $row['ipa']] = $row;
             }
             $this->memo['stock'] = $out;
         }
 
         return $this->memo['stock'];
+    }
+
+    /** El stock anterior, solo con los productos activados o desactivados que pide el filtro */
+    protected function stock()
+    {
+        $state = isset($this->f['estado']) ? $this->f['estado'] : 'todos';
+        if ($state === 'todos') {
+            return $this->allStock();
+        }
+        $active = $state === 'activos';
+
+        return array_filter($this->allStock(), function ($row) use ($active) {
+            return (bool) $row['activo'] === $active;
+        });
+    }
+
+    /** Aviso del stock que queda en productos desactivados cuando el informe no lo cuenta */
+    protected function inactiveNote()
+    {
+        if (!isset($this->f['estado']) || $this->f['estado'] !== 'activos') {
+            return array();
+        }
+        $units = 0;
+        $products = array();
+        foreach ($this->allStock() as $row) {
+            if (!$row['activo'] && $row['stock'] > 0) {
+                $units += $row['stock'];
+                $products[$row['idp']] = true;
+            }
+        }
+
+        return $units ? array('No se cuentan ' . $units . ' unidades de stock que hay en ' . count($products) . ' productos desactivados. Para verlas, elige «Solo desactivados».') : array();
     }
 
     /** Talla o color de cada combinación: id_product_attribute => [id, nombre] */
@@ -682,7 +740,7 @@ class MiestadisticaszapatosReports
             $this->table('Los 10 productos más vendidos', $this->productColumns(), array_slice($this->productRows(), 0, 10)),
             $this->table('Por día de la semana', array('dia' => array('Día', 'text')) + $common, $dayRows, false),
             $this->table('Por forma de pago', array('pago' => array('Forma de pago', 'text')) + $common + array('media' => array('Media por pedido', 'money')), $payments, false),
-        ), $tiles);
+        ), $tiles, $this->inactiveNote());
     }
 
     protected function yearBefore($date)
@@ -1055,7 +1113,7 @@ class MiestadisticaszapatosReports
                 'lectura' => array('Lectura', 'state'),
             ), $rows)),
             array(array('Unidades vendidas', $soldTotal, 'int'), array('Unidades en stock', $stockTotal, 'int')),
-            array('La lectura avisa a partir de 2 puntos de diferencia.')
+            array_merge(array('La lectura avisa a partir de 2 puntos de diferencia. Las ventas incluyen los modelos que ya has desactivado.'), $this->inactiveNote())
         );
     }
 
@@ -1065,7 +1123,7 @@ class MiestadisticaszapatosReports
         $colors = $this->attributes('color');
         $sales = $this->sales($this->periodStart($this->f['dias']), date('Y-m-d'));
         $groups = array();
-        foreach ($this->stock() as $key => $row) {
+        foreach ($this->allStock() as $key => $row) {
             if (!$row['activo'] || !isset($sizes[$row['ipa']])) {
                 continue;
             }
@@ -1131,7 +1189,7 @@ class MiestadisticaszapatosReports
     {
         $sales = $this->sales($this->periodStart($days), date('Y-m-d'));
         $rows = array();
-        foreach ($this->stock() as $key => $row) {
+        foreach ($this->allStock() as $key => $row) {
             $sold = $this->units($sales, $key);
             if ($row['activo'] && $row['stock'] <= 0 && $sold >= $min) {
                 $row['uds'] = $sold;
@@ -1168,7 +1226,7 @@ class MiestadisticaszapatosReports
     {
         $sales = $this->sales($this->periodStart($days), date('Y-m-d'));
         $rows = array();
-        foreach ($this->stock() as $key => $row) {
+        foreach ($this->allStock() as $key => $row) {
             $sold = $this->units($sales, $key);
             if (!$row['activo'] || $sold <= 0) {
                 continue;
@@ -1347,7 +1405,7 @@ class MiestadisticaszapatosReports
             }
             foreach ($out as $key => $days) {
                 $sold = $this->units($sales, $key);
-                if (!$days[0] || $sold <= 0 || !isset($stock[$key])) {
+                if (!$days[0] || $sold <= 0 || !isset($stock[$key]) || !$stock[$key]['activo']) {
                     continue;
                 }
                 $perDay = $sold / max(30, self::RATE_DAYS - $days[1]);
@@ -1405,9 +1463,16 @@ class MiestadisticaszapatosReports
             'producto' => array('Producto', 'text'),
             'combinacion' => array('Combinación', 'text'),
             'referencia' => array('Referencia', 'text'),
+        ) + $this->stateColumn() + array(
             'stock' => array('Stock', 'int'),
             'valor' => array('Valor a coste', 'money'),
         );
+    }
+
+    /** Columna Activado/Desactivado, solo cuando el informe mezcla los dos */
+    protected function stateColumn()
+    {
+        return $this->f['estado'] === 'todos' ? array('estadotexto' => array('Estado', 'state')) : array();
     }
 
     protected function sumValue(array $rows)
@@ -1431,7 +1496,7 @@ class MiestadisticaszapatosReports
             'Con stock y sin una sola venta en los últimos ' . $this->f['dias'] . ' días. No salen los productos creados en ese tiempo.',
             array($this->table('', $this->stockColumns() + array('ultima' => array('Última venta', 'date')), $rows)),
             $this->sumValue($rows),
-            $this->costNote($rows)
+            array_merge($this->inactiveNote(), $this->costNote($rows))
         );
     }
 
@@ -1461,7 +1526,7 @@ class MiestadisticaszapatosReports
                 'ultima' => array('Última venta', 'date'),
             ), $rows)),
             $this->sumValue($rows),
-            $this->costNote($rows)
+            array_merge($this->inactiveNote(), $this->costNote($rows))
         );
     }
 
@@ -1512,18 +1577,27 @@ class MiestadisticaszapatosReports
                 ), $rows),
             ),
             array(),
-            $this->costNote($rows)
+            array_merge($this->inactiveNote(), $this->costNote($rows))
         );
     }
 
     protected function reportTemporada()
     {
         $rows = array();
-        foreach (array(0 => $this->sales($this->f['desde'], $this->f['hasta']), 1 => $this->stock()) as $side => $source) {
+        $stock = $this->stock();
+        $products = array();
+        foreach ($stock as $row) {
+            $products[$row['idp']] = $row['estadotexto'];
+        }
+        foreach (array(0 => $this->sales($this->f['desde'], $this->f['hasta']), 1 => $stock) as $side => $source) {
             foreach ($source as $row) {
                 $id = $row['idp'];
+                if (!isset($products[$id])) {
+                    // Borrado o fuera del filtro de activados y desactivados
+                    continue;
+                }
                 if (!isset($rows[$id])) {
-                    $rows[$id] = array('idp' => $id, 'nombre' => isset($row['nombre']) ? $row['nombre'] : '', 'uds' => 0, 'stock' => 0, 'valor' => 0);
+                    $rows[$id] = array('idp' => $id, 'nombre' => isset($row['nombre']) ? $row['nombre'] : '', 'uds' => 0, 'stock' => 0, 'valor' => 0, 'estadotexto' => $products[$id]);
                 }
                 if ($side === 0) {
                     $rows[$id]['uds'] += (int) $row['uds'];
@@ -1567,6 +1641,7 @@ class MiestadisticaszapatosReports
             array($this->table('', array(
                 'producto' => array('Producto', 'text'),
                 'referencia' => array('Referencia', 'text'),
+            ) + $this->stateColumn() + array(
                 'uds' => array('Vendidas', 'int'),
                 'stock' => array('Quedan', 'int'),
                 'pct' => array('% vendido', 'pct'),
@@ -1578,7 +1653,7 @@ class MiestadisticaszapatosReports
                 array('Unidades que quedan', $left, 'int'),
                 array('Valor a coste', $value, 'money'),
             ),
-            array('Menos del 40 % vendido: rebajar ya. Entre el 40 y el 70 %: vigilar.')
+            array_merge(array('Menos del 40 % vendido: rebajar ya. Entre el 40 y el 70 %: vigilar.'), $this->inactiveNote())
         );
     }
 
